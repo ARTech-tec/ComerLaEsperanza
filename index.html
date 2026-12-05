@@ -90,7 +90,7 @@
       <h2 style="margin-bottom: 20px;">💰 Configuración de Precios por Quintal</h2>
       <div class="form-grid" id="priceGrid"></div>
       <div style="margin-top: 20px;">
-        <button class="btn btn-primary" style="width: 100%;" onclick="savePrices()">Guardar Parámetros de Precio</button>
+        <button id="btnSavePrices" class="btn btn-primary" style="width: 100%;" onclick="savePrices()">Guardar Parámetros de Precio</button>
       </div>
       <div class="alert alert-info" style="margin-top: 15px;">
         <strong>Nota Operativa:</strong> El <strong>Precio Beneficio</strong> calcula automáticamente el margen de ganancia (<code>Precio Beneficio - Precio Compra</code>) al liquidar el pago.
@@ -361,7 +361,7 @@
         <strong>Nota:</strong> La tarifa por quintal se asignará al procesar la liquidación de pago según precio vigente.
       </div>
       <div class="btn-group">
-        <button class="btn btn-primary" onclick="savePurchase()">Guardar Compra</button>
+        <button id="btnSavePurchase" class="btn btn-primary" onclick="savePurchase()">Registrar Ingreso</button>
         <button class="btn btn-ghost" onclick="toggleForm()">Cancelar</button>
       </div>
     </div>
@@ -397,7 +397,7 @@
       </div>
 
       <div class="btn-group">
-        <button class="btn btn-primary" onclick="createUser()">✅ Crear Usuario</button>
+        <button id="btnCreateUser" class="btn btn-primary" onclick="createUser()">✅ Crear Usuario</button>
         <button class="btn btn-ghost" onclick="toggleUsersPanel()">Cancelar</button>
       </div>
     </div>
@@ -614,7 +614,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" onclick="closeCashInjectionModalElement()">Cancelar</button>
-        <button class="btn btn-primary" onclick="submitCashInjection()">Registrar Ingreso</button>
+        <button id="btnSubmitExpense" class="btn btn-primary" onclick="submitExpense()">Guardar Gasto</button>
       </div>
     </div>
   </div>
@@ -720,7 +720,7 @@
 
       <div class="modal-footer">
         <button class="btn btn-ghost" onclick="closeEditPurchaseModal()">Cancelar</button>
-        <button class="btn btn-warning" onclick="saveEditedPurchase()">💾 Guardar Cambios</button>
+        <button id="btnSaveEditedPurchase" class="btn btn-warning" onclick="saveEditedPurchase()">💾 Guardar Cambios</button>
       </div>
     </div>
   </div>
