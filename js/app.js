@@ -71,6 +71,36 @@ let allPurchases = [];
       });
     });
 
+    const activeOperations = new Set();
+
+    async function runWithLock(lockKey, btnIdOrElement, asyncTask) {
+      if (activeOperations.has(lockKey)) return;
+
+      const btn = typeof btnIdOrElement === 'string'
+        ? document.getElementById(btnIdOrElement)
+        : btnIdOrElement;
+
+      const originalHTML = btn ? btn.innerHTML : '';
+
+      try {
+        activeOperations.add(lockKey);
+        if (btn) {
+          btn.disabled = true;
+          btn.innerHTML = '⏳ Cargando...';
+        }
+        await asyncTask();
+      } catch (error) {
+        console.error(`Error en operación [${lockKey}]:`, error);
+        alert('❌ Ocurrió un error al procesar la solicitud. Intente nuevamente.');
+      } finally {
+        activeOperations.delete(lockKey);
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = originalHTML;
+        }
+      }
+    }
+
     function performLogin() {
       const user = document.getElementById('loginUser').value.trim();
       const pass = document.getElementById('loginPass').value.trim();
@@ -424,6 +454,7 @@ let allPurchases = [];
       });
     }
 
+    // GUARDAR PRECIOS
     function savePrices() {
       const pricesToUpdate = [];
       const coffeeTypes = Object.keys(currentPrices);
@@ -449,17 +480,19 @@ let allPurchases = [];
         return;
       }
 
-      let batch = db.batch();
-      pricesToUpdate.forEach(item => {
-        let ref = db.collection('Precios').doc(item.type);
-        batch.set(ref, {
-          Tipo: item.type,
-          PrecioCompra: item.purchasePrice,
-          PrecioBeneficio: item.benefitPrice
-        }, { merge: true });
-      });
+      runWithLock('savePrices', 'btnSavePrices', async () => {
+        let batch = db.batch();
+        pricesToUpdate.forEach(item => {
+          let ref = db.collection('Precios').doc(item.type);
+          batch.set(ref, {
+            Tipo: item.type,
+            PrecioCompra: item.purchasePrice,
+            PrecioBeneficio: item.benefitPrice
+          }, { merge: true });
+        });
 
-      batch.commit().then(() => {
+        await batch.commit();
+
         pricesToUpdate.forEach(item => {
           registrarAuditoria(
             'Actualización de precios',
@@ -467,6 +500,7 @@ let allPurchases = [];
             `Compra: Q${item.purchasePrice} | Beneficio: Q${item.benefitPrice}`
           );
         });
+
         alert('✅ Precios actualizados exitosamente');
         getCurrentPrices();
         togglePriceManager();
@@ -622,7 +656,7 @@ let allPurchases = [];
                     <label>Efectivo Inicial en Caja (Q):</label>
                     <input type="number" id="openingCashAmount" step="0.01" placeholder="0.00" style="width:100%; margin-top:5px;">
                   </div>
-                  <button class="btn btn-primary" style="width:100%; margin-top:15px;" onclick="submitOpenCash()">🔓 Abrir Caja</button>
+                  <button id="btnSubmitOpenCash" class="btn btn-primary" style="width:100%; margin-top:15px;" onclick="submitOpenCash()">🔓 Abrir Caja</button>
                 `;
               } else {
                 container.innerHTML = `
@@ -639,7 +673,7 @@ let allPurchases = [];
                     <label>Efectivo Real Contado al Cierre (Q):</label>
                     <input type="number" id="closingCashAmount" step="0.01" placeholder="0.00" style="width:100%; margin-top:5px;">
                   </div>
-                  <button class="btn btn-primary" style="width:100%; margin-top:15px;" onclick="submitCloseCash('${cajaId}', ${expectedCash})">🔒 Realizar Cierre Diario</button>
+                  <button id="btnSubmitCloseCash" class="btn btn-primary" style="width:100%; margin-top:15px;" onclick="submitCloseCash('${cajaId}', ${expectedCash})">🔒 Realizar Cierre Diario</button>
                 `;
               }
             });
@@ -654,12 +688,15 @@ let allPurchases = [];
         alert('Por favor ingrese un monto inicial válido.');
         return;
       }
-      db.collection('CajaChica').add({
-        fecha: getServerDate(),
-        apertura: amount,
-        estado: 'ABIERTA',
-        usuario: currentUser || 'Admin'
-      }).then(() => {
+
+      runWithLock('openCash', 'btnSubmitOpenCash', async () => {
+        await db.collection('CajaChica').add({
+          fecha: getServerDate(),
+          apertura: amount,
+          estado: 'ABIERTA',
+          usuario: currentUser || 'Admin'
+        });
+
         registrarAuditoria('Caja abierta', 'CajaChica', `Apertura Q${amount}`);
         alert('✅ Caja chica aperturada exitosamente.');
         loadCashStatus();
@@ -672,11 +709,14 @@ let allPurchases = [];
         alert('Por favor ingrese el efectivo real contado.');
         return;
       }
-      db.collection('CajaChica').doc(cajaId).update({
-        efectivoEsperado: expectedCash,
-        efectivoReal: realCash,
-        estado: 'CERRADA'
-      }).then(() => {
+
+      runWithLock('closeCash', 'btnSubmitCloseCash', async () => {
+        await db.collection('CajaChica').doc(cajaId).update({
+          efectivoEsperado: expectedCash,
+          efectivoReal: realCash,
+          estado: 'CERRADA'
+        });
+
         registrarAuditoria('Caja cerrada', 'CajaChica', `Esperado Q${expectedCash.toFixed(2)} | Real Q${realCash.toFixed(2)}`);
         alert('✅ Caja cerrada correctamente.');
         closeCashModalElement();
@@ -693,32 +733,36 @@ let allPurchases = [];
       document.getElementById('cashInjectionModal').style.display = 'none';
     }
 
-    async function submitCashInjection() {
-      const cajaAbierta = await validarCajaAbierta();
-      if (!cajaAbierta) {
-        alert('❌ No se puede registrar un ingreso de efectivo. La caja chica no está abierta.');
-        return;
-      }
+    // INGRESO DE EFECTIVO A CAJA
+    function submitCashInjection() {
       const amount = parseFloat(document.getElementById('injectionAmount').value);
       const description = document.getElementById('injectionDesc').value;
       if (isNaN(amount) || amount <= 0) {
         alert('Por favor ingrese un monto válido.');
         return;
       }
-      db.collection('MovimientosCaja').add({
-        fecha: getServerDate(),
-        tipo: 'Ingreso de Efectivo',
-        monto: amount,
-        descripcion: description,
-        usuario: currentUser || 'Admin'
-      }).then(() => {
+
+      runWithLock('cashInjection', 'btnSubmitCashInjection', async () => {
+        const cajaAbierta = await validarCajaAbierta();
+        if (!cajaAbierta) {
+          alert('❌ No se puede registrar un ingreso de efectivo. La caja chica no está abierta.');
+          return;
+        }
+
+        await db.collection('MovimientosCaja').add({
+          fecha: getServerDate(),
+          tipo: 'Ingreso de Efectivo',
+          monto: amount,
+          descripcion: description,
+          usuario: currentUser || 'Admin'
+        });
+
         registrarAuditoria('Ingreso de efectivo', 'Caja', `Q${amount} - ${description}`);
         alert('✅ Ingreso de efectivo registrado.');
         closeCashInjectionModalElement();
         loadData();
       });
     }
-
     function openExpenseModal() {
       document.getElementById('expenseAmount').value = '';
       document.getElementById('expenseDesc').value = '';
@@ -729,12 +773,8 @@ let allPurchases = [];
       document.getElementById('expenseModal').style.display = 'none';
     }
 
-    async function submitExpense() {
-      const cajaAbierta = await validarCajaAbierta();
-      if (!cajaAbierta) {
-        alert('❌ No se puede registrar un gasto. La caja chica no está abierta.');
-        return;
-      }
+    // 4. REGISTRAR GASTO OPERATIVO
+    function submitExpense() {
       const rubro = document.getElementById('expenseCategory').value;
       const amount = parseFloat(document.getElementById('expenseAmount').value);
       const description = document.getElementById('expenseDesc').value;
@@ -742,13 +782,22 @@ let allPurchases = [];
         alert('Por favor ingrese un monto válido.');
         return;
       }
-      db.collection('Gastos').add({
-        fecha: getServerDate(),
-        rubro: rubro,
-        monto: amount,
-        descripcion: description,
-        usuario: currentUser || 'Admin'
-      }).then(() => {
+
+      runWithLock('submitExpense', 'btnSubmitExpense', async () => {
+        const cajaAbierta = await validarCajaAbierta();
+        if (!cajaAbierta) {
+          alert('❌ No se puede registrar un gasto. La caja chica no está abierta.');
+          return;
+        }
+
+        await db.collection('Gastos').add({
+          fecha: getServerDate(),
+          rubro: rubro,
+          monto: amount,
+          descripcion: description,
+          usuario: currentUser || 'Admin'
+        });
+
         registrarAuditoria('Gasto registrado', rubro, `Q${amount} - ${description}`);
         alert('✅ Gasto registrado.');
         closeExpenseModalElement();
@@ -1062,6 +1111,7 @@ let allPurchases = [];
       renderPurchases();
     }
 
+    // 5. GUARDAR NUEVA COMPRA
     function savePurchase() {
       const clientName = document.getElementById('clientName').value.trim();
       const purchaseDate = document.getElementById('purchaseDate').value;
@@ -1074,13 +1124,33 @@ let allPurchases = [];
         return;
       }
 
-      const receiptNumber = 'RCP-' + Math.floor(100000000 + Math.random() * 900000000);
-      
-      db.collection('Compras').add({
-        receiptNumber, clientName, date: purchaseDate, coffeeType, quantity, unit: unit || 'quintales',
-        pricePerQuintal: 0, benefitPrice: 0, total: 0, profit: 0, paid: false, paymentDate: '', comment: '', user: currentUser || 'Admin', paymentMethod: 'Efectivo'
-      }).then(() => {
+      runWithLock('savePurchase', 'btnSavePurchase', async () => {
+        const receiptNumber = 'RCP-' + Math.floor(100000000 + Math.random() * 900000000);
+        
+        await db.collection('Compras').add({
+          receiptNumber,
+          clientName,
+          date: purchaseDate,
+          coffeeType,
+          quantity,
+          unit: unit || 'quintales',
+          pricePerQuintal: 0,
+          benefitPrice: 0,
+          total: 0,
+          profit: 0,
+          paid: false,
+          paymentDate: '',
+          comment: '',
+          user: currentUser || 'Admin',
+          paymentMethod: 'Efectivo'
+        });
+
         registrarAuditoria('Compra registrada', receiptNumber, `${clientName} - ${coffeeType} - ${quantity} ${unit}`);
+        
+        // Limpiar campos tras guardar
+        document.getElementById('clientName').value = '';
+        document.getElementById('quantity').value = '';
+
         document.getElementById('confReceiptNumber').textContent = receiptNumber;
         document.getElementById('printConfirmModal').style.display = 'block';
         toggleForm();
@@ -1812,7 +1882,8 @@ let allPurchases = [];
       showMainView(panel.classList.contains('hidden'));
     }
 
-    async function createUser() {
+    // CREAR USUARIO (SUPERADMIN)
+    function createUser() {
       const username = document.getElementById('newUsername').value.trim();
       const password = document.getElementById('newPassword').value.trim();
       const role = document.getElementById('newRole').value;
@@ -1820,21 +1891,24 @@ let allPurchases = [];
         alert('Ingrese usuario y contraseña.');
         return;
       }
-      try {
-        const email = username + '@sistemacafe.local';
-        await firebase.auth().createUserWithEmailAndPassword(email, password);
-        await db.collection('Usuarios').add({
-          Usuario: username,
-          Rol: role,
-          Activo: true,
-          FechaCreacion: getServerDate(),
-          CreadoPor: currentUser
-        });
-        alert('✅ Usuario creado correctamente.\n\nFirebase ha iniciado sesión con el nuevo usuario.\nVuelva a ingresar como master para continuar.');
-      } catch (error) {
-        console.error(error);
-        alert('Error al crear usuario:\n' + error.message);
-      }
+
+      runWithLock('createUser', 'btnCreateUser', async () => {
+        try {
+          const email = username + '@sistemacafe.local';
+          await firebase.auth().createUserWithEmailAndPassword(email, password);
+          await db.collection('Usuarios').add({
+            Usuario: username,
+            Rol: role,
+            Activo: true,
+            FechaCreacion: getServerDate(),
+            CreadoPor: currentUser
+          });
+          alert('✅ Usuario creado correctamente.\n\nFirebase ha iniciado sesión con el nuevo usuario.\nVuelva a ingresar como master para continuar.');
+        } catch (error) {
+          console.error(error);
+          alert('Error al crear usuario:\n' + error.message);
+        }
+      });
     }
       
     function openEditPurchase(id) {
@@ -1855,7 +1929,8 @@ let allPurchases = [];
       selectedPurchaseEdit = null;
     }
 
-    async function saveEditedPurchase() {
+    // 7. GUARDAR EDICIÓN DE COMPRA (SUPERADMIN)
+    function saveEditedPurchase() {
       if (!selectedPurchaseEdit) return;
       const clientName = document.getElementById('editClientName').value.trim();
       const purchaseDate = document.getElementById('editPurchaseDate').value;
@@ -1863,6 +1938,7 @@ let allPurchases = [];
       const quantity = parseFloat(document.getElementById('editQuantity').value);
       const unit = document.getElementById('editUnit').value;
       const reason = document.getElementById('editReason').value.trim();
+
       if (!clientName || !purchaseDate || isNaN(quantity) || quantity <= 0) {
         alert('Complete todos los campos correctamente.');
         return;
@@ -1871,7 +1947,8 @@ let allPurchases = [];
         alert('Debe indicar el motivo de la modificación.');
         return;
       }
-      try {
+
+      runWithLock('saveEditedPurchase', 'btnSaveEditedPurchase', async () => {
         const detalleAnterior = `Cliente: ${selectedPurchaseEdit.clientName} Fecha: ${selectedPurchaseEdit.date} Tipo: ${selectedPurchaseEdit.coffeeType} Cantidad: ${selectedPurchaseEdit.quantity} Unidad: ${selectedPurchaseEdit.unit}`;
         const detalleNuevo = `Cliente: ${clientName} Fecha: ${purchaseDate} Tipo: ${coffeeType} Cantidad: ${quantity} Unidad: ${unit}`;
 
@@ -1888,13 +1965,11 @@ let allPurchases = [];
           selectedPurchaseEdit.receiptNumber,
           `Motivo: ${reason} | ANTES: ${detalleAnterior} | DESPUÉS: ${detalleNuevo}`
         );
+
         alert('✅ Compra actualizada correctamente.');
         closeEditPurchaseModal();
         loadData();
-      } catch (error) {
-        console.error(error);
-        alert('Error al actualizar la compra.');
-      }
+      });
     }
 
     function initTheme() {
