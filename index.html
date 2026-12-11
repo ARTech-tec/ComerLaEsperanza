@@ -108,6 +108,7 @@
         <button class="btn btn-primary" onclick="switchReportTab('daily')" id="btnReportDaily">📅 Diario</button>
         <button class="btn btn-secondary" onclick="switchReportTab('weekly')" id="btnReportWeekly">📊 Semanal</button>
         <button class="btn btn-secondary" onclick="switchReportTab('monthly')" id="btnReportMonthly">📈 Mensual</button>
+        <button class="btn btn-secondary" onclick="switchReportTab('daterange')" id="btnReportDaterange">🗓️ Rango de Fechas</button>
         <button class="btn btn-secondary" onclick="switchReportTab('clientmonth')" id="btnReportClientMonth">👤 Cliente Mensual</button>
         <button class="btn btn-secondary" onclick="switchReportTab('payments')" id="btnReportPayments">💵 Pagos Diario</button>
         <button class="btn btn-secondary" onclick="switchReportTab('expenses')" id="btnReportExpenses">💸 Gastos</button>
@@ -191,6 +192,40 @@
           </div>
         </div>
         <div id="reportMonthlyResults"></div>
+      </div>
+
+      <!-- REPORTE POR RANGO DE FECHAS -->
+      <div id="reportDaterange" class="report-tab hidden">
+        <div class="form-grid" style="align-items: end; margin-bottom: 20px;">
+          <div class="form-group">
+            <label>📅 Fecha Inicial:</label>
+            <input type="date" id="rangeStartDate" onchange="loadDateRangeReport()">
+          </div>
+          <div class="form-group">
+            <label>📅 Fecha Final:</label>
+            <input type="date" id="rangeEndDate" onchange="loadDateRangeReport()">
+          </div>
+          <div class="form-group">
+            <label>🔍 Filtrar por Cliente (Opcional):</label>
+            <select id="rangeClientFilter" onchange="loadDateRangeReport()">
+              <option value="">Todos los clientes</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>🔃 Ordenar por Fecha:</label>
+            <select id="rangeSortOrder" onchange="loadDateRangeReport()">
+              <option value="asc">Más antiguo primero (Ascendente)</option>
+              <option value="desc">Más reciente primero (Descendente)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="btn-group" style="margin-bottom: 20px;">
+          <button class="btn btn-primary" onclick="loadDateRangeReport()">🔍 Generar Reporte</button>
+          <button class="btn btn-secondary" onclick="exportDateRangeExcel()">📊 Exportar a Excel</button>
+        </div>
+
+        <div id="reportDateRangeResults"></div>
       </div>
 
       <div id="reportPayments" class="report-tab hidden">
@@ -721,6 +756,31 @@
       <div class="modal-footer">
         <button class="btn btn-ghost" onclick="closeEditPurchaseModal()">Cancelar</button>
         <button id="btnSaveEditedPurchase" class="btn btn-warning" onclick="saveEditedPurchase()">💾 Guardar Cambios</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL ELIMINAR GASTO (SOLO SUPERADMIN) -->
+  <div id="deleteExpenseModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>🗑️ Eliminar Gasto Operativo</h2>
+      </div>
+      
+      <div id="deleteExpenseDetails" class="summary-box" style="margin-bottom: 16px; line-height: 1.6;"></div>
+
+      <div class="form-group">
+        <label>📝 Motivo de Eliminación (Obligatorio para Bitácora):</label>
+        <textarea id="deleteExpenseReason" rows="3" placeholder="Ej: Gasto registrado por duplicado o monto incorrecto..."></textarea>
+      </div>
+
+      <div class="alert alert-info" style="margin-top: 15px;">
+        <strong>Nota de Caja:</strong> Si el gasto eliminado corresponde al día de hoy, el saldo esperado de Caja Chica se actualizará automáticamente.
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost" onclick="closeDeleteExpenseModal()">Cancelar</button>
+        <button id="btnConfirmDeleteExpense" class="btn btn-warning" onclick="confirmDeleteExpense()">🗑️ Eliminar Definitivamente</button>
       </div>
     </div>
   </div>
