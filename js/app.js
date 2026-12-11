@@ -403,19 +403,21 @@ let allPurchases = [];
       const filterClient = document.getElementById('filterClient');
       const weeklyClient = document.getElementById('reportWeeklyClient');
       const monthlyClient = document.getElementById('reportMonthlyClient');
+      const rangeClient = document.getElementById('rangeClientFilter');
       if (!clientsList || !filterClient) return;
       
       clientsList.innerHTML = '';
       filterClient.innerHTML = '<option value="">Todos los clientes</option>';
       if (weeklyClient) weeklyClient.innerHTML = '<option value="">Todos los clientes</option>';
       if (monthlyClient) monthlyClient.innerHTML = '<option value="">Todos los clientes</option>';
+      if (rangeClient) rangeClient.innerHTML = '<option value="">Todos los clientes</option>';
 
       allClients.forEach(client => {
         const option = document.createElement('option');
         option.value = client;
         clientsList.appendChild(option);
 
-        [filterClient, weeklyClient, monthlyClient].forEach(sel => {
+        [filterClient, weeklyClient, monthlyClient, rangeClient].forEach(sel => {
           if (!sel) return;
           const opt = document.createElement('option');
           opt.value = client;
@@ -560,8 +562,8 @@ let allPurchases = [];
       
       const tabButtons = [
         'btnReportDaily', 'btnReportWeekly', 'btnReportMonthly',
-        'btnReportClientMonth', 'btnReportPayments', 'btnReportExpenses',
-        'btnReportMovements', 'btnReportAudit', 'btnReportDashboard'
+        'btnReportDaterange', 'btnReportClientMonth', 'btnReportPayments',
+        'btnReportExpenses', 'btnReportMovements', 'btnReportAudit', 'btnReportDashboard'
       ];
       tabButtons.forEach(id => {
         const el = document.getElementById(id);
@@ -577,6 +579,9 @@ let allPurchases = [];
       } else if (tabName === 'monthly') {
         document.getElementById('btnReportMonthly').className = 'btn btn-primary';
         loadMonthlyReportInline();
+        } else if (tabName === 'daterange') {
+        document.getElementById('btnReportDaterange').className = 'btn btn-primary';
+        initDateRangeReport();
       } else if (tabName === 'payments') {
         document.getElementById('btnReportPayments').className = 'btn btn-primary';
         loadPaymentsReportInline();
@@ -763,6 +768,7 @@ let allPurchases = [];
         loadData();
       });
     }
+
     function openExpenseModal() {
       document.getElementById('expenseAmount').value = '';
       document.getElementById('expenseDesc').value = '';
@@ -987,6 +993,8 @@ let allPurchases = [];
       results.innerHTML = html;
     }
 
+    let currentExpensesList = [];
+
     function loadExpenseReportInline() {
       const year = document.getElementById('reportExpenseYear').value;
       const month = document.getElementById('reportExpenseMonth').value;
@@ -994,38 +1002,80 @@ let allPurchases = [];
       if (!year || !month || !results) return;
       results.innerHTML = '<div class="loading">Cargando gastos...</div>';
 
-      db.collection('Gastos').get().then(snapshot => {
-        let totalExpenses = 0;
-        let expensesList = [];
-        const monthNames = [null, 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+      const paddedMonth = String(month).padStart(2, '0');
+      const startDate = `${year}-${paddedMonth}-01`;
+      const endDate = `${year}-${paddedMonth}-31`;
 
-        snapshot.forEach(doc => {
-          let e = doc.data();
-          if (!e.fecha) return;
-          const parts = e.fecha.split('-');
-          if (parseInt(parts[0]) === parseInt(year) && parseInt(parts[1]) === parseInt(month)) {
+      db.collection('Gastos')
+        .where('fecha', '>=', startDate)
+        .where('fecha', '<=', endDate)
+        .get()
+        .then(snapshot => {
+          let totalExpenses = 0;
+          currentExpensesList = [];
+          const monthNames = [null, 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+          snapshot.forEach(doc => {
+            let e = doc.data();
             totalExpenses += parseFloat(e.monto) || 0;
-            expensesList.push({
+            currentExpensesList.push({
+              id: doc.id,
+              rawDate: e.fecha,
               date: formatDateForDisplay(e.fecha),
               rubro: e.rubro || 'Varios',
               amount: parseFloat(e.monto) || 0,
-              description: e.descripcion || '-'
+              description: e.descripcion || '-',
+              usuario: e.usuario || 'Sistema'
             });
+          });
+
+          currentExpensesList.sort((a, b) => b.rawDate.localeCompare(a.rawDate));
+
+          if (currentExpensesList.length === 0) {
+            results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay gastos en ${monthNames[parseInt(month)]} ${year}.</p>`;
+            return;
           }
-        });
 
-        if (expensesList.length === 0) {
-          results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay gastos en ${monthNames[parseInt(month)]} ${year}.</p>`;
-          return;
-        }
+          const isSuperAdmin = currentRole === 'SuperAdmin';
 
-        let html = `<h4 style="margin-bottom:12px;">Gastos: ${monthNames[parseInt(month)]} ${year} (<span class="mono" style="color:var(--accent-danger);">Total: Q${totalExpenses.toFixed(2)}</span>)</h4><div class="table-container"><table><thead><tr><th>Fecha</th><th>Rubro</th><th>Monto</th><th>Descripción</th></tr></thead><tbody>`;
-        expensesList.forEach(e => {
-          html += `<tr><td class="mono">${e.date}</td><td>${e.rubro}</td><td class="mono profit-negative" style="font-weight:bold;">Q${e.amount.toFixed(2)}</td><td>${e.description}</td></tr>`;
+          let html = `
+            <h4 style="margin-bottom:12px;">
+              Gastos: ${monthNames[parseInt(month)]} ${year} 
+              (<span class="mono" style="color:var(--accent-danger);">Total: Q${totalExpenses.toFixed(2)}</span>)
+            </h4>
+            <div class="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Rubro</th>
+                    <th>Monto</th>
+                    <th>Descripción</th>
+                    ${isSuperAdmin ? '<th>Acciones</th>' : ''}
+                  </tr>
+                </thead>
+                <tbody>
+          `;
+
+          currentExpensesList.forEach(e => {
+            html += `
+              <tr>
+                <td class="mono">${e.date}</td>
+                <td>${e.rubro}</td>
+                <td class="mono profit-negative" style="font-weight:bold;">Q${e.amount.toFixed(2)}</td>
+                <td>${e.description}</td>
+                ${isSuperAdmin ? `
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-warning" style="padding:5px 10px; font-size:11px;" onclick="openDeleteExpenseModal('${e.id}')">🗑️ Eliminar</button>
+                  </td>
+                ` : ''}
+              </tr>
+            `;
+          });
+
+          html += `</tbody></table></div>`;
+          results.innerHTML = html;
         });
-        html += `</tbody></table></div>`;
-        results.innerHTML = html;
-      });
     }
 
     function loadMovementsReportInline() {
@@ -1427,73 +1477,63 @@ let allPurchases = [];
       const selectedClient = document.getElementById('reportWeeklyClient')?.value || '';
       const sortOrder = document.getElementById('reportWeeklySort')?.value || 'asc';
 
-      results.innerHTML = '<div class="loading">Cargando...</div>';
+      let weeklyPurchases = [];
+      let totalQty = 0, totalPaid = 0, totalProfit = 0;
 
-      db.collection('Compras').get().then(snapshot => {
-        let weeklyPurchases = [];
-        let totalQty = 0, totalPaid = 0, totalProfit = 0;
+      // Lee directamente desde allPurchases en memoria (0 ms de espera)
+      allPurchases.forEach(p => {
+        if (p.date >= startStr && p.date <= endStr) {
+          if (selectedClient && (p.clientName || '').trim() !== selectedClient) return;
 
-        snapshot.forEach(doc => {
-          let p = doc.data();
-          if (p.date >= startStr && p.date <= endStr) {
-            if (selectedClient && (p.clientName || '').trim() !== selectedClient) return;
-
-            totalQty += parseFloat(p.quantity) || 0;
-            if (p.paid) {
-              totalPaid += parseFloat(p.total) || 0;
-              totalProfit += parseFloat(p.profit) || 0;
-            }
-            weeklyPurchases.push({
-              ...p,
-              quantityDisplay: `${p.quantity || 0} ${p.unit || 'quintales'}`,
-              totalDisplay: `Q${(p.total || 0).toFixed(2)}`,
-              dateDisplay: formatDateForDisplay(p.date)
-            });
+          totalQty += parseFloat(p.quantity) || 0;
+          if (p.paid) {
+            totalPaid += parseFloat(p.total) || 0;
+            totalProfit += parseFloat(p.profit) || 0;
           }
-        });
-
-        // Ordenar por fecha (YYYY-MM-DD)
-        weeklyPurchases.sort((a, b) => {
-          const dateA = a.date || '';
-          const dateB = b.date || '';
-          return sortOrder === 'asc'
-            ? dateA.localeCompare(dateB)
-            : dateB.localeCompare(dateA);
-        });
-
-        if (weeklyPurchases.length === 0) {
-          results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras registradas${selectedClient ? ` para ${selectedClient}` : ''} en esta semana.</p>`;
-          return;
+          weeklyPurchases.push(p);
         }
-
-        let html = `
-          ${selectedClient ? `<h4 style="margin-bottom:12px; color:var(--accent-agro);">Productor: ${selectedClient}</h4>` : ''}
-          <div class="stats" style="margin-bottom:15px;">
-            <div class="stat-card amber"><div class="stat-label">Quintales Semana</div><div class="stat-value amber">${totalQty.toFixed(2)} qq</div></div>
-            <div class="stat-card"><div class="stat-label">Monto Pagado</div><div class="stat-value agro">Q${totalPaid.toFixed(2)}</div></div>
-            <div class="stat-card cyan"><div class="stat-label">Ganancia</div><div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div></div>
-          </div>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>Fecha</th>
-                  <th>Recibo</th>
-                  <th>Cliente</th>
-                  <th>Tipo</th>
-                  <th>Cantidad</th>
-                  <th>Total</th>
-                  <th>Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-        `;
-        weeklyPurchases.forEach(p => {
-          html += `<tr><td class="mono">${p.dateDisplay}</td><td class="mono">${p.receiptNumber}</td><td><b>${p.clientName}</b></td><td>${p.coffeeType}</td><td class="mono">${p.quantityDisplay}</td><td class="mono"><b>${p.totalDisplay}</b></td><td><span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">${p.paid ? 'Pagado' : 'Pendiente'}</span></td></tr>`;
-        });
-        html += `</tbody></table></div>`;
-        results.innerHTML = html;
       });
+
+      weeklyPurchases.sort((a, b) => {
+        const dateA = a.date || '';
+        const dateB = b.date || '';
+        return sortOrder === 'asc'
+          ? dateA.localeCompare(dateB)
+          : dateB.localeCompare(dateA);
+      });
+
+      if (weeklyPurchases.length === 0) {
+        results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras registradas${selectedClient ? ` para ${selectedClient}` : ''} en esta semana.</p>`;
+        return;
+      }
+
+      let html = `
+        ${selectedClient ? `<h4 style="margin-bottom:12px; color:var(--accent-agro);">Productor: ${selectedClient}</h4>` : ''}
+        <div class="stats" style="margin-bottom:15px;">
+          <div class="stat-card amber"><div class="stat-label">Quintales Semana</div><div class="stat-value amber">${totalQty.toFixed(2)} qq</div></div>
+          <div class="stat-card"><div class="stat-label">Monto Pagado</div><div class="stat-value agro">Q${totalPaid.toFixed(2)}</div></div>
+          <div class="stat-card cyan"><div class="stat-label">Ganancia</div><div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div></div>
+        </div>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Recibo</th>
+                <th>Cliente</th>
+                <th>Tipo</th>
+                <th>Cantidad</th>
+                <th>Total</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+      `;
+      weeklyPurchases.forEach(p => {
+        html += `<tr><td class="mono">${p.dateDisplay}</td><td class="mono">${p.receiptNumber}</td><td><b>${p.clientName}</b></td><td>${p.coffeeType}</td><td class="mono">${p.quantityDisplay}</td><td class="mono"><b>${p.totalDisplay}</b></td><td><span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">${p.paid ? 'Pagado' : 'Pendiente'}</span></td></tr>`;
+      });
+      html += `</tbody></table></div>`;
+      results.innerHTML = html;
     }
 
     function loadMonthlyReportInline() {
@@ -1502,84 +1542,74 @@ let allPurchases = [];
       const results = document.getElementById('reportMonthlyResults');
       if (!yearSelect || !monthSelect || !results) return;
 
-      const year = yearSelect.value;
-      const month = monthSelect.value;
+      const year = parseInt(yearSelect.value);
+      const month = parseInt(monthSelect.value);
       const selectedClient = document.getElementById('reportMonthlyClient')?.value || '';
       const sortOrder = document.getElementById('reportMonthlySort')?.value || 'asc';
+      const monthNames = [null, 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
-      results.innerHTML = '<div class="loading">Cargando...</div>';
+      let monthlyPurchases = [];
+      let totalQty = 0, totalPaid = 0, totalProfit = 0;
 
-      db.collection('Compras').get().then(snapshot => {
-        let monthlyPurchases = [];
-        let totalQty = 0, totalPaid = 0, totalProfit = 0;
-        const monthNames = [null, 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+      // Lee directamente desde allPurchases en memoria (0 ms de espera)
+      allPurchases.forEach(p => {
+        if (!p.date) return;
+        const parts = p.date.split('-');
+        if (parseInt(parts[0]) === year && parseInt(parts[1]) === month) {
+          if (selectedClient && (p.clientName || '').trim() !== selectedClient) return;
 
-        snapshot.forEach(doc => {
-          let p = doc.data();
-          if (!p.date) return;
-          const parts = p.date.split('-');
-          if (parseInt(parts[0]) === parseInt(year) && parseInt(parts[1]) === parseInt(month)) {
-            if (selectedClient && (p.clientName || '').trim() !== selectedClient) return;
-
-            totalQty += parseFloat(p.quantity) || 0;
-            if (p.paid) {
-              totalPaid += parseFloat(p.total) || 0;
-              totalProfit += parseFloat(p.profit) || 0;
-            }
-            monthlyPurchases.push({
-              ...p,
-              quantityDisplay: `${p.quantity || 0} ${p.unit || 'quintales'}`,
-              totalDisplay: `Q${(p.total || 0).toFixed(2)}`,
-              dateDisplay: formatDateForDisplay(p.date)
-            });
+          totalQty += parseFloat(p.quantity) || 0;
+          if (p.paid) {
+            totalPaid += parseFloat(p.total) || 0;
+            totalProfit += parseFloat(p.profit) || 0;
           }
-        });
-
-        // Ordenar por fecha (YYYY-MM-DD)
-        monthlyPurchases.sort((a, b) => {
-          const dateA = a.date || '';
-          const dateB = b.date || '';
-          return sortOrder === 'asc'
-            ? dateA.localeCompare(dateB)
-            : dateB.localeCompare(dateA);
-        });
-
-        if (monthlyPurchases.length === 0) {
-          results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras${selectedClient ? ` de ${selectedClient}` : ''} en ${monthNames[parseInt(month)]} ${year}.</p>`;
-          return;
+          monthlyPurchases.push(p);
         }
-
-        let html = `
-          <h4 style="margin-bottom:15px;">
-            Reporte Mensual: ${monthNames[parseInt(month)]} ${year}
-            ${selectedClient ? ` — <span style="color:var(--accent-agro);">${selectedClient}</span>` : ''}
-          </h4>
-          <div class="stats" style="margin-bottom:15px;">
-            <div class="stat-card amber"><div class="stat-label">Quintales Mes</div><div class="stat-value amber">${totalQty.toFixed(2)} qq</div></div>
-            <div class="stat-card"><div class="stat-label">Monto Pagado</div><div class="stat-value agro">Q${totalPaid.toFixed(2)}</div></div>
-            <div class="stat-card cyan"><div class="stat-label">Ganancia</div><div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div></div>
-          </div>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>Fecha</th>
-                  <th>Recibo</th>
-                  <th>Cliente</th>
-                  <th>Tipo</th>
-                  <th>Cantidad</th>
-                  <th>Total</th>
-                  <th>Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-        `;
-        monthlyPurchases.forEach(p => {
-          html += `<tr><td class="mono">${p.dateDisplay}</td><td class="mono">${p.receiptNumber}</td><td><b>${p.clientName}</b></td><td>${p.coffeeType}</td><td class="mono">${p.quantityDisplay}</td><td class="mono"><b>${p.totalDisplay}</b></td><td><span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">${p.paid ? 'Pagado' : 'Pendiente'}</span></td></tr>`;
-        });
-        html += `</tbody></table></div>`;
-        results.innerHTML = html;
       });
+
+      monthlyPurchases.sort((a, b) => {
+        const dateA = a.date || '';
+        const dateB = b.date || '';
+        return sortOrder === 'asc'
+          ? dateA.localeCompare(dateB)
+          : dateB.localeCompare(dateA);
+      });
+
+      if (monthlyPurchases.length === 0) {
+        results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras${selectedClient ? ` de ${selectedClient}` : ''} en ${monthNames[month]} ${year}.</p>`;
+        return;
+      }
+
+      let html = `
+        <h4 style="margin-bottom:15px;">
+          Reporte Mensual: ${monthNames[month]} ${year}
+          ${selectedClient ? ` — <span style="color:var(--accent-agro);">${selectedClient}</span>` : ''}
+        </h4>
+        <div class="stats" style="margin-bottom:15px;">
+          <div class="stat-card amber"><div class="stat-label">Quintales Mes</div><div class="stat-value amber">${totalQty.toFixed(2)} qq</div></div>
+          <div class="stat-card"><div class="stat-label">Monto Pagado</div><div class="stat-value agro">Q${totalPaid.toFixed(2)}</div></div>
+          <div class="stat-card cyan"><div class="stat-label">Ganancia</div><div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div></div>
+        </div>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Recibo</th>
+                <th>Cliente</th>
+                <th>Tipo</th>
+                <th>Cantidad</th>
+                <th>Total</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+      `;
+      monthlyPurchases.forEach(p => {
+        html += `<tr><td class="mono">${p.dateDisplay}</td><td class="mono">${p.receiptNumber}</td><td><b>${p.clientName}</b></td><td>${p.coffeeType}</td><td class="mono">${p.quantityDisplay}</td><td class="mono"><b>${p.totalDisplay}</b></td><td><span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">${p.paid ? 'Pagado' : 'Pendiente'}</span></td></tr>`;
+      });
+      html += `</tbody></table></div>`;
+      results.innerHTML = html;
     }
 
     function loadAuditReport() {
@@ -1930,7 +1960,7 @@ let allPurchases = [];
     }
 
     // 7. GUARDAR EDICIÓN DE COMPRA (SUPERADMIN)
-    function saveEditedPurchase() {
+    async function saveEditedPurchase() {
       if (!selectedPurchaseEdit) return;
       const clientName = document.getElementById('editClientName').value.trim();
       const purchaseDate = document.getElementById('editPurchaseDate').value;
@@ -2091,4 +2121,237 @@ let selectedVoidPurchase = null;
           btn.innerHTML = originalText;
         }
       }
+    }
+
+    let selectedExpenseToDelete = null;
+
+    function openDeleteExpenseModal(expenseId) {
+      if (currentRole !== 'SuperAdmin') {
+        alert('⛔ Acceso denegado: Solo un usuario SuperAdmin puede eliminar gastos.');
+        return;
+      }
+
+      const gasto = currentExpensesList.find(item => item.id === expenseId);
+      if (!gasto) return;
+
+      selectedExpenseToDelete = gasto;
+
+      document.getElementById('deleteExpenseDetails').innerHTML = `
+        <p><strong>Fecha:</strong> <span class="mono">${gasto.date}</span></p>
+        <p><strong>Rubro:</strong> ${gasto.rubro}</p>
+        <p><strong>Monto:</strong> <span class="mono" style="color:var(--accent-danger); font-weight:bold;">Q${gasto.amount.toFixed(2)}</span></p>
+        <p><strong>Descripción:</strong> ${gasto.description}</p>
+        <p><strong>Registrado por:</strong> ${gasto.usuario}</p>
+      `;
+
+      document.getElementById('deleteExpenseReason').value = '';
+      document.getElementById('deleteExpenseModal').style.display = 'block';
+    }
+
+    function closeDeleteExpenseModal() {
+      document.getElementById('deleteExpenseModal').style.display = 'none';
+      selectedExpenseToDelete = null;
+    }
+
+    function confirmDeleteExpense() {
+      if (currentRole !== 'SuperAdmin') {
+        alert('⛔ Acción no autorizada: Requiere permisos de SuperAdmin.');
+        return;
+      }
+      if (!selectedExpenseToDelete) return;
+
+      const reason = document.getElementById('deleteExpenseReason').value.trim();
+      if (!reason) {
+        alert('❌ Debe escribir el motivo de la eliminación para que quede registrado en la bitácora.');
+        return;
+      }
+
+      runWithLock('deleteExpense', 'btnConfirmDeleteExpense', async () => {
+        const resumenGasto = `Fecha: ${selectedExpenseToDelete.rawDate} | Rubro: ${selectedExpenseToDelete.rubro} | Monto: Q${selectedExpenseToDelete.amount.toFixed(2)} | Desc: ${selectedExpenseToDelete.description}`;
+
+        await db.collection('Gastos').doc(selectedExpenseToDelete.id).delete();
+
+        registrarAuditoria(
+          'Eliminación de gasto',
+          selectedExpenseToDelete.rubro,
+          `Motivo: ${reason} | GASTO ELIMINADO: ${resumenGasto}`
+        );
+
+        alert('✅ Gasto eliminado correctamente y registrado en bitácora.');
+        closeDeleteExpenseModal();
+        loadExpenseReportInline();
+      });
+    }
+
+    let currentDateRangeData = [];
+
+    function initDateRangeReport() {
+      const startInput = document.getElementById('rangeStartDate');
+      const endInput = document.getElementById('rangeEndDate');
+      const today = getServerDate();
+
+      // Si están vacíos, inicializa con el primer día del mes actual hasta hoy
+      if (startInput && !startInput.value) {
+        startInput.value = today.slice(0, 8) + '01';
+      }
+      if (endInput && !endInput.value) {
+        endInput.value = today;
+      }
+
+      loadDateRangeReport();
+    }
+
+    function loadDateRangeReport() {
+      const startDate = document.getElementById('rangeStartDate')?.value || '';
+      const endDate = document.getElementById('rangeEndDate')?.value || '';
+      const selectedClient = document.getElementById('rangeClientFilter')?.value || '';
+      const sortOrder = document.getElementById('rangeSortOrder')?.value || 'asc';
+      const results = document.getElementById('reportDateRangeResults');
+
+      if (!results) return;
+
+      if (!startDate || !endDate) {
+        results.innerHTML = '<p style="text-align:center; padding:20px; color:var(--text-secondary);">Seleccione una fecha inicial y una fecha final.</p>';
+        currentDateRangeData = [];
+        return;
+      }
+
+      if (startDate > endDate) {
+        results.innerHTML = '<div class="alert alert-info">⚠️ La fecha inicial no puede ser mayor que la fecha final.</div>';
+        currentDateRangeData = [];
+        return;
+      }
+
+      let totalQty = 0;
+      let totalPaid = 0;
+      let totalProfit = 0;
+      let pendingCount = 0;
+
+      currentDateRangeData = allPurchases.filter(p => {
+        if (!p.date) return false;
+        const inRange = p.date >= startDate && p.date <= endDate;
+        const matchesClient = !selectedClient || (p.clientName || '').trim() === selectedClient;
+        return inRange && matchesClient;
+      });
+
+      currentDateRangeData.sort((a, b) => {
+        const dateA = a.date || '';
+        const dateB = b.date || '';
+        return sortOrder === 'asc'
+          ? dateA.localeCompare(dateB)
+          : dateB.localeCompare(dateA);
+      });
+
+      currentDateRangeData.forEach(p => {
+        totalQty += parseFloat(p.quantity) || 0;
+        if (p.paid) {
+          totalPaid += parseFloat(p.total) || 0;
+          totalProfit += parseFloat(p.profit) || 0;
+        } else {
+          pendingCount++;
+        }
+      });
+
+      if (currentDateRangeData.length === 0) {
+        results.innerHTML = `<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras registradas entre ${formatDateForDisplay(startDate)} y ${formatDateForDisplay(endDate)}${selectedClient ? ` para ${selectedClient}` : ''}.</p>`;
+        return;
+      }
+
+      let html = `
+        <h4 style="margin-bottom:15px;">
+          Período: <span class="mono" style="color:var(--accent-agro);">${formatDateForDisplay(startDate)} al ${formatDateForDisplay(endDate)}</span>
+          ${selectedClient ? ` — Productor: <span style="color:var(--accent-amber);">${selectedClient}</span>` : ''}
+        </h4>
+        <div class="stats" style="margin-bottom:15px;">
+          <div class="stat-card">
+            <div class="stat-label">Total Compras</div>
+            <div class="stat-value">${currentDateRangeData.length} <span style="font-size:13px; color:var(--text-secondary);">(${pendingCount} pend.)</span></div>
+          </div>
+          <div class="stat-card amber">
+            <div class="stat-label">Total Quintales</div>
+            <div class="stat-value amber">${totalQty.toFixed(2)} qq</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Monto Pagado</div>
+            <div class="stat-value agro">Q${totalPaid.toFixed(2)}</div>
+          </div>
+          <div class="stat-card cyan">
+            <div class="stat-label">Ganancia</div>
+            <div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div>
+          </div>
+        </div>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Recibo</th>
+                <th>Cliente</th>
+                <th>Tipo</th>
+                <th>Cantidad</th>
+                <th>Precio/qq</th>
+                <th>Total</th>
+                <th>Ganancia</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+      `;
+
+      currentDateRangeData.forEach(p => {
+        html += `
+          <tr>
+            <td class="mono">${p.dateDisplay}</td>
+            <td class="mono" style="color:var(--accent-agro);">${p.receiptNumber}</td>
+            <td><b>${p.clientName}</b></td>
+            <td>${p.coffeeType}</td>
+            <td class="mono">${p.quantityDisplay}</td>
+            <td class="mono">${p.pricePerQuintalDisplay}</td>
+            <td class="mono"><b>${p.totalDisplay}</b></td>
+            <td class="mono"><span class="${p.profit >= 0 ? 'profit-positive' : 'profit-negative'}">${p.profitDisplay}</span></td>
+            <td><span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">${p.paid ? 'Pagado' : 'Pendiente'}</span></td>
+          </tr>
+        `;
+      });
+
+      html += `</tbody></table></div>`;
+      results.innerHTML = html;
+    }
+
+    function exportDateRangeExcel() {
+      if (!currentDateRangeData || currentDateRangeData.length === 0) {
+        alert('No hay registros en el rango seleccionado para exportar.');
+        return;
+      }
+
+      const startDate = document.getElementById('rangeStartDate')?.value || '';
+      const endDate = document.getElementById('rangeEndDate')?.value || '';
+      const selectedClient = document.getElementById('rangeClientFilter')?.value || '';
+
+      const data = currentDateRangeData.map(p => ({
+        FechaCompra: p.dateDisplay,
+        Recibo: p.receiptNumber,
+        Cliente: p.clientName,
+        TipoCafe: p.coffeeType,
+        Cantidad: p.quantity,
+        Unidad: p.unit,
+        PrecioCompra: p.pricePerQuintal,
+        PrecioBeneficio: p.benefitPrice,
+        Total: p.total,
+        Ganancia: p.profit,
+        Estado: p.paid ? 'Pagado' : 'Pendiente',
+        FechaPago: p.paymentDateDisplay || '',
+        MetodoPago: p.paymentMethod || '',
+        Observaciones: p.comment || ''
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Compras_Rango');
+
+      const clientSuffix = selectedClient
+        ? '_' + selectedClient.replace(/[^\w\s]/gi, '').replace(/\s+/g, '_')
+        : '_Todos';
+
+      XLSX.writeFile(workbook, `Reporte_Compras_${startDate}_al_${endDate}${clientSuffix}.xlsx`);
     }
