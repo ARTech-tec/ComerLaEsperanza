@@ -17,10 +17,12 @@ let allPurchases = [];
     let currentRole = null;
     let currentPaymentData = [];
     let coffeeTypeChart = null;
+    let initialDataLoaded = false;
+    let cachedAuditLogs = [];
+    let auditLoaded = false;
 
     document.addEventListener('DOMContentLoaded', function() {
       initTheme();
-      loadData();
       setTodayDate();
       loadYearOptions();
             
@@ -34,9 +36,6 @@ let allPurchases = [];
       if (document.getElementById('reportMovementsDate')) {
         document.getElementById('reportMovementsDate').value = localDate;
       }
-      
-      loadCurrentWeekInline();
-      switchReportTab('daily');
 
       const loginForm = document.getElementById('loginForm');
       if (loginForm) {
@@ -174,6 +173,11 @@ let allPurchases = [];
       firebase.auth().signOut();
       currentUser = null;
       currentRole = null;
+      initialDataLoaded = false;
+      auditLoaded = false;
+      cachedAuditLogs = [];
+      allPurchases = [];
+      filteredPurchases = [];
       document.getElementById('loginUser').value = '';
       document.getElementById('loginPass').value = '';
       document.getElementById('appView').classList.add('hidden');
@@ -189,13 +193,21 @@ let allPurchases = [];
     }
 
     function registrarAuditoria(accion, documento, detalle) {
-      db.collection('Auditoria').add({
+      const registro = {
         fecha: getServerDate(),
         hora: new Date().toLocaleTimeString(),
         usuario: currentUser || 'Sistema',
         accion: accion,
         documento: documento,
-        detalle: detalle,
+        detalle: detalle
+      };
+
+      if (auditLoaded) {
+        cachedAuditLogs.unshift(registro);
+      }
+
+      db.collection('Auditoria').add({
+        ...registro,
         timestamp: firebase.firestore.FieldValue.serverTimestamp()
       }).catch(error => {
         console.error('Error auditoría:', error);
@@ -282,7 +294,7 @@ let allPurchases = [];
       });
       tbody.innerHTML = html;
     }
-
+    
     function updateStats() {
       const totalPurchases = allPurchases.length;
       const pendingPurchases = allPurchases.filter(p => !p.paid);
@@ -312,50 +324,60 @@ let allPurchases = [];
       }
     }
 
-    function loadData() {
+    function formatPurchaseRecord(id, data) {
+      return {
+        rowIdx: id,
+        id: id,
+        receiptNumber: data.receiptNumber || '',
+        clientName: data.clientName || '',
+        date: data.date || '',
+        coffeeType: data.coffeeType || '',
+        quantity: parseFloat(data.quantity) || 0,
+        unit: data.unit || 'quintales',
+        pricePerQuintal: parseFloat(data.pricePerQuintal) || 0,
+        benefitPrice: parseFloat(data.benefitPrice) || 0,
+        total: parseFloat(data.total) || 0,
+        profit: parseFloat(data.profit) || 0,
+        paid: data.paid === true || data.paid === 'TRUE',
+        paymentDate: data.paymentDate || '',
+        comment: data.comment || '',
+        user: data.user || '',
+        paymentMethod: data.paymentMethod || 'Efectivo',
+        
+        dateDisplay: formatDateForDisplay(data.date),
+        paymentDateDisplay: data.paymentDate ? formatDateForDisplay(data.paymentDate) : '',
+        quantityDisplay: (parseFloat(data.quantity) || 0) + ' ' + (data.unit || 'quintales'),
+        pricePerQuintalDisplay: data.pricePerQuintal ? 'Q' + parseFloat(data.pricePerQuintal).toFixed(2) : '-',
+        benefitPriceDisplay: data.benefitPrice ? 'Q' + parseFloat(data.benefitPrice).toFixed(2) : '-',
+        totalDisplay: data.total ? 'Q' + parseFloat(data.total).toFixed(2) : '-',
+        profitDisplay: data.profit !== undefined ? 'Q' + parseFloat(data.profit).toFixed(2) : '-'
+      };
+    }
+
+    function refreshUIFromMemory() {
+      const clientsSet = new Set();
+      allPurchases.forEach(p => {
+        if (p.clientName) clientsSet.add(p.clientName.trim());
+      });
+      allClients = Array.from(clientsSet).sort();
+      updateClientSelects();
+
+      updateStats();
+      filterPurchases();
+    }
+
+    function loadData(force = false) {
+      if (initialDataLoaded && !force) return;
+      initialDataLoaded = true;
+
       db.collection('Compras').get().then((querySnapshot) => {
         allPurchases = [];
         querySnapshot.forEach((doc) => {
-          let data = doc.data();
-          allPurchases.push({
-            rowIdx: doc.id,
-            id: doc.id,
-            receiptNumber: data.receiptNumber || '',
-            clientName: data.clientName || '',
-            date: data.date || '',
-            coffeeType: data.coffeeType || '',
-            quantity: parseFloat(data.quantity) || 0,
-            unit: data.unit || 'quintales',
-            pricePerQuintal: parseFloat(data.pricePerQuintal) || 0,
-            benefitPrice: parseFloat(data.benefitPrice) || 0,
-            total: parseFloat(data.total) || 0,
-            profit: parseFloat(data.profit) || 0,
-            paid: data.paid === true || data.paid === 'TRUE',
-            paymentDate: data.paymentDate || '',
-            comment: data.comment || '',
-            user: data.user || '',
-            paymentMethod: data.paymentMethod || 'Efectivo',
-            
-            dateDisplay: formatDateForDisplay(data.date),
-            paymentDateDisplay: data.paymentDate ? formatDateForDisplay(data.paymentDate) : '',
-            quantityDisplay: (parseFloat(data.quantity) || 0) + ' ' + (data.unit || 'quintales'),
-            pricePerQuintalDisplay: data.pricePerQuintal ? 'Q' + parseFloat(data.pricePerQuintal).toFixed(2) : '-',
-            benefitPriceDisplay: data.benefitPrice ? 'Q' + parseFloat(data.benefitPrice).toFixed(2) : '-',
-            totalDisplay: data.total ? 'Q' + parseFloat(data.total).toFixed(2) : '-',
-            profitDisplay: data.profit !== undefined ? 'Q' + parseFloat(data.profit).toFixed(2) : '-'
-          });
+          allPurchases.push(formatPurchaseRecord(doc.id, doc.data()));
         });
-        
-        const clientsSet = new Set();
-        allPurchases.forEach(p => {
-          if (p.clientName) clientsSet.add(p.clientName.trim());
-        });
-        allClients = Array.from(clientsSet).sort();
-        updateClientSelects();
-
-        updateStats();
-        filterPurchases();
+        refreshUIFromMemory();
       }).catch((error) => {
+        initialDataLoaded = false;
         console.error('Error al cargar compras desde Firestore:', error);
       });
 
@@ -378,24 +400,20 @@ let allPurchases = [];
     }
 
     async function inicializarPrecios() {
+      const snapshot = await db.collection('Precios').get();
+      if (!snapshot.empty) return;
+
       const batch = db.batch();
-      let cambios = false;
       for (const tipo of COFFEE_TYPES) {
         const docRef = db.collection('Precios').doc(tipo);
-        const doc = await docRef.get();
-        if (!doc.exists) {
-          cambios = true;
-          batch.set(docRef, {
-            Tipo: tipo,
-            PrecioCompra: 0,
-            PrecioBeneficio: 0
-          });
-        }
+        batch.set(docRef, {
+          Tipo: tipo,
+          PrecioCompra: 0,
+          PrecioBeneficio: 0
+        });
       }
-      if (cambios) {
-        await batch.commit();
-        console.log('✅ Precios inicializados');
-      }
+      await batch.commit();
+      console.log('✅ Precios inicializados');
     }
 
     function updateClientSelects() {
@@ -406,6 +424,11 @@ let allPurchases = [];
       const rangeClient = document.getElementById('rangeClientFilter');
       if (!clientsList || !filterClient) return;
       
+      const prevFilterClient = filterClient.value;
+      const prevWeeklyClient = weeklyClient ? weeklyClient.value : '';
+      const prevMonthlyClient = monthlyClient ? monthlyClient.value : '';
+      const prevRangeClient = rangeClient ? rangeClient.value : '';
+
       clientsList.innerHTML = '';
       filterClient.innerHTML = '<option value="">Todos los clientes</option>';
       if (weeklyClient) weeklyClient.innerHTML = '<option value="">Todos los clientes</option>';
@@ -425,6 +448,11 @@ let allPurchases = [];
           sel.appendChild(opt);
         });
       });
+
+      if (prevFilterClient) filterClient.value = prevFilterClient;
+      if (weeklyClient && prevWeeklyClient) weeklyClient.value = prevWeeklyClient;
+      if (monthlyClient && prevMonthlyClient) monthlyClient.value = prevMonthlyClient;
+      if (rangeClient && prevRangeClient) rangeClient.value = prevRangeClient;
     }
 
     function renderPriceManager() {
@@ -456,7 +484,7 @@ let allPurchases = [];
       });
     }
 
-    // GUARDAR PRECIOS
+    // 1. GUARDAR PRECIOS
     function savePrices() {
       const pricesToUpdate = [];
       const coffeeTypes = Object.keys(currentPrices);
@@ -496,6 +524,10 @@ let allPurchases = [];
         await batch.commit();
 
         pricesToUpdate.forEach(item => {
+          currentPrices[item.type] = {
+            purchasePrice: item.purchasePrice,
+            benefitPrice: item.benefitPrice
+          };
           registrarAuditoria(
             'Actualización de precios',
             item.type,
@@ -504,7 +536,6 @@ let allPurchases = [];
         });
 
         alert('✅ Precios actualizados exitosamente');
-        getCurrentPrices();
         togglePriceManager();
       });
     }
@@ -549,7 +580,9 @@ let allPurchases = [];
       pm.classList.add('hidden');
       form.classList.add('hidden');
       rep.classList.toggle('hidden');
-      if (rep.classList.contains('hidden')) {
+      if (!rep.classList.contains('hidden')) {
+        switchReportTab('daily');
+      } else {
         document.querySelectorAll('.report-tab').forEach(tab => tab.classList.add('hidden'));
       }
       showMainView(rep.classList.contains('hidden'));
@@ -579,7 +612,7 @@ let allPurchases = [];
       } else if (tabName === 'monthly') {
         document.getElementById('btnReportMonthly').className = 'btn btn-primary';
         loadMonthlyReportInline();
-        } else if (tabName === 'daterange') {
+      } else if (tabName === 'daterange') {
         document.getElementById('btnReportDaterange').className = 'btn btn-primary';
         initDateRangeReport();
       } else if (tabName === 'payments') {
@@ -631,11 +664,12 @@ let allPurchases = [];
         const isOpen = cajaDoc && cajaDoc.estado === 'ABIERTA';
         const openingAmount = cajaDoc ? parseFloat(cajaDoc.apertura) || 0 : 0;
 
-        db.collection('Compras').where('paid', '==', true).get().then(purchasesSnap => {
+        // Consulta optimizada: solo compras pagadas hoy
+        db.collection('Compras').where('paymentDate', '==', today).get().then(purchasesSnap => {
           let totalPayments = 0;
           purchasesSnap.forEach(doc => {
             const p = doc.data();
-            if (p.paymentDate === today && (!p.paymentMethod || p.paymentMethod === 'Efectivo')) {
+            if (p.paid && (!p.paymentMethod || p.paymentMethod === 'Efectivo')) {
               totalPayments += parseFloat(p.total) || 0;
             }
           });
@@ -765,7 +799,6 @@ let allPurchases = [];
         registrarAuditoria('Ingreso de efectivo', 'Caja', `Q${amount} - ${description}`);
         alert('✅ Ingreso de efectivo registrado.');
         closeCashInjectionModalElement();
-        loadData();
       });
     }
 
@@ -779,7 +812,7 @@ let allPurchases = [];
       document.getElementById('expenseModal').style.display = 'none';
     }
 
-    // 4. REGISTRAR GASTO OPERATIVO
+    // REGISTRAR GASTO OPERATIVO
     function submitExpense() {
       const rubro = document.getElementById('expenseCategory').value;
       const amount = parseFloat(document.getElementById('expenseAmount').value);
@@ -807,7 +840,6 @@ let allPurchases = [];
         registrarAuditoria('Gasto registrado', rubro, `Q${amount} - ${description}`);
         alert('✅ Gasto registrado.');
         closeExpenseModalElement();
-        loadData();
       });
     }
 
@@ -815,156 +847,139 @@ let allPurchases = [];
       const date = document.getElementById('reportDailyDate').value;
       const results = document.getElementById('reportDailyResults');
       if (!date || !results) return;
-      results.innerHTML = '<div class="loading">Cargando...</div>';
-      db.collection('Compras')
-        .where('date', '==', date)
-        .get()
-        .then(snapshot => {
-          let purchases = [];
-          let totalAmount = 0;
-          let totalQty = 0;
-          let totalProfit = 0;
-          let coffeeSummary = {};
-          snapshot.forEach(doc => {
-            let p = doc.data();
-            totalQty += parseFloat(p.quantity) || 0;
-            const tipo = p.coffeeType || 'Sin Tipo';
-            if (!coffeeSummary[tipo]) {
-              coffeeSummary[tipo] = { quintales: 0, pagado: 0, pendiente: 0 };
-            }
-            coffeeSummary[tipo].quintales += parseFloat(p.quantity) || 0;
-            if (p.paid) {
-              coffeeSummary[tipo].pagado += parseFloat(p.total) || 0;
-              totalAmount += parseFloat(p.total) || 0;
-              totalProfit += parseFloat(p.profit) || 0;
-            } else {
-              coffeeSummary[tipo].pendiente += parseFloat(p.total) || 0;
-            }
-            purchases.push({
-              ...p,
-              quantityDisplay: (p.quantity || 0) + ' ' + (p.unit || 'quintales'),
-              totalDisplay: 'Q' + (p.total || 0).toFixed(2)
-            });
-          });
-          if (purchases.length === 0) {
-            results.innerHTML = '<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras en esta fecha.</p>';
-            return;
+
+      let purchases = [];
+      let totalAmount = 0;
+      let totalQty = 0;
+      let totalProfit = 0;
+      let coffeeSummary = {};
+
+      // Lee directo desde allPurchases en memoria (0 lecturas a Firestore)
+      allPurchases.forEach(p => {
+        if (p.date === date) {
+          totalQty += parseFloat(p.quantity) || 0;
+          const tipo = p.coffeeType || 'Sin Tipo';
+          if (!coffeeSummary[tipo]) {
+            coffeeSummary[tipo] = { quintales: 0, pagado: 0, pendiente: 0 };
           }
-          let coffeeTotalsHtml = `
-            <div class="summary-box" style="margin:15px 0;">
-              <h4 style="margin-bottom:12px;">☕ Resumen por Variedad de Café</h4>
-              <div class="table-container">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Tipo</th>
-                      <th>Quintales</th>
-                      <th>Pagado</th>
-                      <th>Pendiente</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-          `;
-          let totalCoffeeQty = 0;
-          let totalCoffeePaid = 0;
-          let totalCoffeePending = 0;
-          Object.keys(coffeeSummary).forEach(tipo => {
-            totalCoffeeQty += coffeeSummary[tipo].quintales;
-            totalCoffeePaid += coffeeSummary[tipo].pagado;
-            totalCoffeePending += coffeeSummary[tipo].pendiente;
-            coffeeTotalsHtml += `
+          coffeeSummary[tipo].quintales += parseFloat(p.quantity) || 0;
+          if (p.paid) {
+            coffeeSummary[tipo].pagado += parseFloat(p.total) || 0;
+            totalAmount += parseFloat(p.total) || 0;
+            totalProfit += parseFloat(p.profit) || 0;
+          } else {
+            coffeeSummary[tipo].pendiente += parseFloat(p.total) || 0;
+          }
+          purchases.push(p);
+        }
+      });
+
+      if (purchases.length === 0) {
+        results.innerHTML = '<p style="text-align:center; padding:20px; color:var(--text-secondary);">No hay compras en esta fecha.</p>';
+        return;
+      }
+
+      let coffeeTotalsHtml = `
+        <div class="summary-box" style="margin:15px 0;">
+          <h4 style="margin-bottom:12px;">☕ Resumen por Variedad de Café</h4>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tipo</th>
+                  <th>Quintales</th>
+                  <th>Pagado</th>
+                  <th>Pendiente</th>
+                </tr>
+              </thead>
+              <tbody>
+      `;
+      let totalCoffeeQty = 0;
+      let totalCoffeePaid = 0;
+      let totalCoffeePending = 0;
+      Object.keys(coffeeSummary).forEach(tipo => {
+        totalCoffeeQty += coffeeSummary[tipo].quintales;
+        totalCoffeePaid += coffeeSummary[tipo].pagado;
+        totalCoffeePending += coffeeSummary[tipo].pendiente;
+        coffeeTotalsHtml += `
+          <tr>
+            <td>${tipo}</td>
+            <td class="mono">${coffeeSummary[tipo].quintales.toFixed(2)} qq</td>
+            <td class="mono profit-positive" style="font-weight:bold;">Q${coffeeSummary[tipo].pagado.toFixed(2)}</td>
+            <td class="mono" style="color:var(--accent-amber); font-weight:bold;">Q${coffeeSummary[tipo].pendiente.toFixed(2)}</td>
+          </tr>
+        `;
+      });
+      coffeeTotalsHtml += `
+          <tr style="font-weight:bold; background:var(--bg-elevated);">
+            <td>TOTAL</td>
+            <td class="mono">${totalCoffeeQty.toFixed(2)} qq</td>
+            <td class="mono profit-positive">Q${totalCoffeePaid.toFixed(2)}</td>
+            <td class="mono" style="color:var(--accent-amber);">Q${totalCoffeePending.toFixed(2)}</td>
+          </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      let html = `
+        <div class="stats" style="margin:15px 0;">
+          <div class="stat-card amber">
+            <div class="stat-label">Quintales Día</div>
+            <div class="stat-value amber">${totalQty.toFixed(2)} qq</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Total Pagado</div>
+            <div class="stat-value agro">Q${totalAmount.toFixed(2)}</div>
+          </div>
+          <div class="stat-card cyan">
+            <div class="stat-label">Ganancia</div>
+            <div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div>
+          </div>
+        </div>
+        ${coffeeTotalsHtml}
+        <div class="table-container">
+          <table>
+            <thead>
               <tr>
-                <td>${tipo}</td>
-                <td class="mono">${coffeeSummary[tipo].quintales.toFixed(2)} qq</td>
-                <td class="mono profit-positive" style="font-weight:bold;">Q${coffeeSummary[tipo].pagado.toFixed(2)}</td>
-                <td class="mono" style="color:var(--accent-amber); font-weight:bold;">Q${coffeeSummary[tipo].pendiente.toFixed(2)}</td>
+                <th>Recibo</th>
+                <th>Cliente</th>
+                <th>Tipo</th>
+                <th>Cantidad</th>
+                <th>Total</th>
+                <th>Estado</th>
               </tr>
-            `;
-          });
-          coffeeTotalsHtml += `
-              <tr style="font-weight:bold; background:var(--bg-elevated);">
-                <td>TOTAL</td>
-                <td class="mono">${totalCoffeeQty.toFixed(2)} qq</td>
-                <td class="mono profit-positive">Q${totalCoffeePaid.toFixed(2)}</td>
-                <td class="mono" style="color:var(--accent-amber);">Q${totalCoffeePending.toFixed(2)}</td>
-              </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          `;
-          let html = `
-            <div class="stats" style="margin:15px 0;">
-              <div class="stat-card amber">
-                <div class="stat-label">Quintales Día</div>
-                <div class="stat-value amber">${totalQty.toFixed(2)} qq</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-label">Total Pagado</div>
-                <div class="stat-value agro">Q${totalAmount.toFixed(2)}</div>
-              </div>
-              <div class="stat-card cyan">
-                <div class="stat-label">Ganancia</div>
-                <div class="stat-value cyan">Q${totalProfit.toFixed(2)}</div>
-              </div>
-            </div>
-            ${coffeeTotalsHtml}
-            <div class="table-container">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Recibo</th>
-                    <th>Cliente</th>
-                    <th>Tipo</th>
-                    <th>Cantidad</th>
-                    <th>Total</th>
-                    <th>Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-          `;
-          purchases.forEach(p => {
-            html += `
-              <tr>
-                <td class="mono">${p.receiptNumber}</td>
-                <td><b>${p.clientName}</b></td>
-                <td>${p.coffeeType}</td>
-                <td class="mono">${p.quantityDisplay}</td>
-                <td class="mono"><b>${p.totalDisplay}</b></td>
-                <td>
-                  <span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">
-                    ${p.paid ? 'Pagado' : 'Pendiente'}
-                  </span>
-                </td>
-              </tr>
-            `;
-          });
-          html += `</tbody></table></div>`;
-          results.innerHTML = html;
-        });
+            </thead>
+            <tbody>
+      `;
+      purchases.forEach(p => {
+        html += `
+          <tr>
+            <td class="mono">${p.receiptNumber}</td>
+            <td><b>${p.clientName}</b></td>
+            <td>${p.coffeeType}</td>
+            <td class="mono">${p.quantityDisplay}</td>
+            <td class="mono"><b>${p.totalDisplay}</b></td>
+            <td>
+              <span class="badge ${p.paid ? 'badge-success' : 'badge-danger'}">
+                ${p.paid ? 'Pagado' : 'Pendiente'}
+              </span>
+            </td>
+          </tr>
+        `;
+      });
+      html += `</tbody></table></div>`;
+      results.innerHTML = html;
     }
 
     function loadPaymentsReportInline() {
       const date = document.getElementById('reportPaymentsDate').value;
       const results = document.getElementById('reportPaymentsResults');
       if (!date || !results) return;
-      results.innerHTML = '<div class="loading">Cargando pagos...</div>';
 
-      db.collection('Compras').where('paymentDate', '==', date).where('paid', '==', true).get().then(snapshot => {
-        currentPaymentData = [];
-        snapshot.forEach(doc => {
-          let p = doc.data();
-          currentPaymentData.push({
-            ...p,
-            comment: p.comment || '',
-            quantityDisplay: (p.quantity || 0) + ' ' + (p.unit || 'quintales'),
-            pricePerQuintalDisplay: 'Q' + (p.pricePerQuintal || 0).toFixed(2),
-            totalDisplay: 'Q' + (p.total || 0).toFixed(2),
-            paymentDateDisplay: formatDateForDisplay(p.paymentDate)
-          });
-        });
-        renderPaymentsReport(currentPaymentData);
-      });
+      // Lee directo desde allPurchases en memoria (0 lecturas a Firestore)
+      currentPaymentData = allPurchases.filter(p => p.paymentDate === date && p.paid);
+      renderPaymentsReport(currentPaymentData);
     }
 
     function filterPaymentsReport() {
@@ -1161,7 +1176,7 @@ let allPurchases = [];
       renderPurchases();
     }
 
-    // 5. GUARDAR NUEVA COMPRA
+    // GUARDAR NUEVA COMPRA
     function savePurchase() {
       const clientName = document.getElementById('clientName').value.trim();
       const purchaseDate = document.getElementById('purchaseDate').value;
@@ -1176,8 +1191,7 @@ let allPurchases = [];
 
       runWithLock('savePurchase', 'btnSavePurchase', async () => {
         const receiptNumber = 'RCP-' + Math.floor(100000000 + Math.random() * 900000000);
-        
-        await db.collection('Compras').add({
+        const newPurchaseData = {
           receiptNumber,
           clientName,
           date: purchaseDate,
@@ -1193,18 +1207,22 @@ let allPurchases = [];
           comment: '',
           user: currentUser || 'Admin',
           paymentMethod: 'Efectivo'
-        });
+        };
+        
+        const docRef = await db.collection('Compras').add(newPurchaseData);
 
         registrarAuditoria('Compra registrada', receiptNumber, `${clientName} - ${coffeeType} - ${quantity} ${unit}`);
         
-        // Limpiar campos tras guardar
+        // Actualización directa en memoria sin re-leer toda la BD
+        allPurchases.unshift(formatPurchaseRecord(docRef.id, newPurchaseData));
+        refreshUIFromMemory();
+
         document.getElementById('clientName').value = '';
         document.getElementById('quantity').value = '';
 
         document.getElementById('confReceiptNumber').textContent = receiptNumber;
         document.getElementById('printConfirmModal').style.display = 'block';
         toggleForm();
-        loadData();
       });
     }
 
@@ -1250,7 +1268,7 @@ let allPurchases = [];
     let isProcessingPayment = false;
 
     async function confirmPayment() {
-      if (isProcessingPayment) return; // Bloqueo lógico inmediato
+      if (isProcessingPayment) return;
 
       const btn = document.getElementById('btnConfirmPayment');
       const originalText = btn ? btn.innerHTML : 'Confirmar Pago';
@@ -1272,7 +1290,6 @@ let allPurchases = [];
           return;
         }
 
-        // Activar bloqueo visual y estado cargando
         isProcessingPayment = true;
         if (btn) {
           btn.disabled = true;
@@ -1282,17 +1299,20 @@ let allPurchases = [];
         const benefitPrice = currentPrices[selectedPurchase.coffeeType] ? currentPrices[selectedPurchase.coffeeType].benefitPrice : price;
         const total = price * selectedPurchase.quantity;
         const profit = (benefitPrice - price) * selectedPurchase.quantity;
+        const payDate = getServerDate();
 
-        await db.collection('Compras').doc(selectedPurchase.id).update({
+        const updatedFields = {
           pricePerQuintal: price,
           benefitPrice,
           total,
           profit,
           paid: true,
-          paymentDate: getServerDate(),
+          paymentDate: payDate,
           comment,
           paymentMethod
-        });
+        };
+
+        await db.collection('Compras').doc(selectedPurchase.id).update(updatedFields);
 
         registrarAuditoria(
           'Pago realizado',
@@ -1300,9 +1320,18 @@ let allPurchases = [];
           `Total Q${total.toFixed(2)} - ${paymentMethod}`
         );
 
+        // Actualización directa en memoria sin re-leer toda la BD
+        const idx = allPurchases.findIndex(x => x.id === selectedPurchase.id);
+        if (idx !== -1) {
+          allPurchases[idx] = formatPurchaseRecord(selectedPurchase.id, {
+            ...allPurchases[idx],
+            ...updatedFields
+          });
+        }
+        refreshUIFromMemory();
+
         alert('✅ Pago registrado.');
         closePaymentModal();
-        loadData();
       } catch (error) {
         console.error('Error al procesar pago:', error);
         alert('❌ Ocurrió un error al registrar el pago.');
@@ -1393,7 +1422,6 @@ let allPurchases = [];
         const items = document.querySelectorAll('.batch-payment-item');
         if (items.length === 0) return;
 
-        // Activar bloqueo visual y estado cargando
         isProcessingPayment = true;
         if (btn) {
           btn.disabled = true;
@@ -1402,6 +1430,8 @@ let allPurchases = [];
 
         let batch = db.batch();
         let recibosPagados = [];
+        const payDate = getServerDate();
+        const updatesLocal = [];
 
         items.forEach(item => {
           const input = item.querySelector('.batch-price-input');
@@ -1411,20 +1441,34 @@ let allPurchases = [];
           if (p) {
             const benefitPrice = currentPrices[p.coffeeType] ? currentPrices[p.coffeeType].benefitPrice : price;
             const total = price * p.quantity;
-            batch.update(db.collection('Compras').doc(id), {
+            const updatedFields = {
               pricePerQuintal: price,
               benefitPrice,
               total,
               profit: (benefitPrice - price) * p.quantity,
               paid: true,
-              paymentDate: getServerDate(),
+              paymentDate: payDate,
               paymentMethod: 'Efectivo'
-            });
+            };
+            batch.update(db.collection('Compras').doc(id), updatedFields);
+            updatesLocal.push({ id, updatedFields });
             recibosPagados.push(`${p.receiptNumber} (Q${total.toFixed(2)})`);
           }
         });
 
         await batch.commit();
+
+        // Actualización directa en memoria sin re-leer toda la BD
+        updatesLocal.forEach(u => {
+          const idx = allPurchases.findIndex(x => x.id === u.id);
+          if (idx !== -1) {
+            allPurchases[idx] = formatPurchaseRecord(u.id, {
+              ...allPurchases[idx],
+              ...u.updatedFields
+            });
+          }
+        });
+        refreshUIFromMemory();
 
         registrarAuditoria(
           'Pago por lotes realizado',
@@ -1434,7 +1478,6 @@ let allPurchases = [];
 
         alert('✅ Pago por lotes exitoso.');
         closeBatchPaymentModal();
-        loadData();
       } catch (error) {
         console.error('Error en pago por lotes:', error);
         alert('❌ Error al procesar el pago por lotes.');
@@ -1480,7 +1523,6 @@ let allPurchases = [];
       let weeklyPurchases = [];
       let totalQty = 0, totalPaid = 0, totalProfit = 0;
 
-      // Lee directamente desde allPurchases en memoria (0 ms de espera)
       allPurchases.forEach(p => {
         if (p.date >= startStr && p.date <= endStr) {
           if (selectedClient && (p.clientName || '').trim() !== selectedClient) return;
@@ -1551,7 +1593,6 @@ let allPurchases = [];
       let monthlyPurchases = [];
       let totalQty = 0, totalPaid = 0, totalProfit = 0;
 
-      // Lee directamente desde allPurchases en memoria (0 ms de espera)
       allPurchases.forEach(p => {
         if (!p.date) return;
         const parts = p.date.split('-');
@@ -1612,55 +1653,69 @@ let allPurchases = [];
       results.innerHTML = html;
     }
 
-    function loadAuditReport() {
+    function loadAuditReport(forceReload = false) {
       const results = document.getElementById('reportAuditResults');
-      results.innerHTML = '<div class="loading">Cargando...</div>';
-      const userFilter = document.getElementById('auditSearchUser').value.toLowerCase();
-      const actionFilter = document.getElementById('auditSearchAction').value.toLowerCase();
+      if (!results) return;
+
+      const userFilter = (document.getElementById('auditSearchUser')?.value || '').toLowerCase();
+      const actionFilter = (document.getElementById('auditSearchAction')?.value || '').toLowerCase();
+
+      const renderAuditTable = () => {
+        let html = `
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Hora</th>
+                <th>Usuario</th>
+                <th>Acción</th>
+                <th>Documento</th>
+                <th>Detalle</th>
+              </tr>
+            </thead>
+            <tbody>
+        `;
+        let registros = 0;
+        cachedAuditLogs.forEach(a => {
+          const usuario = (a.usuario || '').toLowerCase();
+          const accion = (a.accion || '').toLowerCase();
+          if (userFilter && !usuario.includes(userFilter)) return;
+          if (actionFilter && !accion.includes(actionFilter)) return;
+          registros++;
+          html += `
+          <tr>
+            <td class="mono">${a.fecha || ''}</td>
+            <td class="mono">${a.hora || ''}</td>
+            <td><b>${a.usuario || ''}</b></td>
+            <td>${a.accion || ''}</td>
+            <td class="mono">${a.documento || ''}</td>
+            <td>${a.detalle || ''}</td>
+          </tr>
+          `;
+        });
+        if (registros === 0) {
+          html += `<tr><td colspan="6" style="text-align:center; color:var(--text-secondary);">No hay registros</td></tr>`;
+        }
+        html += `</tbody></table></div>`;
+        results.innerHTML = html;
+      };
+
+      if (auditLoaded && !forceReload) {
+        renderAuditTable();
+        return;
+      }
+
+      results.innerHTML = '<div class="loading">Cargando bitácora...</div>';
       db.collection('Auditoria')
         .orderBy('timestamp', 'desc')
-        .limit(300)
+        .limit(150)
         .get()
         .then(snapshot => {
-          let html = `
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>Fecha</th>
-                  <th>Hora</th>
-                  <th>Usuario</th>
-                  <th>Acción</th>
-                  <th>Documento</th>
-                  <th>Detalle</th>
-                </tr>
-              </thead>
-              <tbody>
-          `;
-          let registros = 0;
-          snapshot.forEach(doc => {
-            const a = doc.data();
-            const usuario = (a.usuario || '').toLowerCase();
-            const accion = (a.accion || '').toLowerCase();
-            if (userFilter && !usuario.includes(userFilter)) return;
-            if (actionFilter && !accion.includes(actionFilter)) return;
-            registros++;
-            html += `
-            <tr>
-              <td class="mono">${a.fecha || ''}</td>
-              <td class="mono">${a.hora || ''}</td>
-              <td><b>${a.usuario || ''}</b></td>
-              <td>${a.accion || ''}</td>
-              <td class="mono">${a.documento || ''}</td>
-              <td>${a.detalle || ''}</td>
-            </tr>
-            `;
-          });
-          if (registros === 0) {
-            html += `<tr><td colspan="6" style="text-align:center; color:var(--text-secondary);">No hay registros</td></tr>`;
-          }
-          html += `</tbody></table></div>`;
-          results.innerHTML = html;
+          cachedAuditLogs = [];
+          snapshot.forEach(doc => cachedAuditLogs.push(doc.data()));
+          auditLoaded = true;
+          renderAuditTable();
         });
     }
 
@@ -1959,7 +2014,7 @@ let allPurchases = [];
       selectedPurchaseEdit = null;
     }
 
-    // 7. GUARDAR EDICIÓN DE COMPRA (SUPERADMIN)
+    // GUARDAR EDICIÓN DE COMPRA (SUPERADMIN)
     async function saveEditedPurchase() {
       if (!selectedPurchaseEdit) return;
       const clientName = document.getElementById('editClientName').value.trim();
@@ -1982,13 +2037,25 @@ let allPurchases = [];
         const detalleAnterior = `Cliente: ${selectedPurchaseEdit.clientName} Fecha: ${selectedPurchaseEdit.date} Tipo: ${selectedPurchaseEdit.coffeeType} Cantidad: ${selectedPurchaseEdit.quantity} Unidad: ${selectedPurchaseEdit.unit}`;
         const detalleNuevo = `Cliente: ${clientName} Fecha: ${purchaseDate} Tipo: ${coffeeType} Cantidad: ${quantity} Unidad: ${unit}`;
 
-        await db.collection('Compras').doc(selectedPurchaseEdit.id).update({
+        const updatedFields = {
           clientName: clientName,
           date: purchaseDate,
           coffeeType: coffeeType,
           quantity: quantity,
           unit: unit
-        });
+        };
+
+        await db.collection('Compras').doc(selectedPurchaseEdit.id).update(updatedFields);
+
+        // Actualización directa en memoria sin re-leer toda la BD
+        const idx = allPurchases.findIndex(x => x.id === selectedPurchaseEdit.id);
+        if (idx !== -1) {
+          allPurchases[idx] = formatPurchaseRecord(selectedPurchaseEdit.id, {
+            ...allPurchases[idx],
+            ...updatedFields
+          });
+        }
+        refreshUIFromMemory();
 
         registrarAuditoria(
           'Edición de compra',
@@ -1998,7 +2065,6 @@ let allPurchases = [];
 
         alert('✅ Compra actualizada correctamente.');
         closeEditPurchaseModal();
-        loadData();
       });
     }
 
@@ -2013,7 +2079,6 @@ let allPurchases = [];
       localStorage.setItem('agroTheme', newTheme);
       applyTheme(newTheme);
 
-      // Si el dashboard está visible, redibuja la gráfica para actualizar el color de texto/bordes
       const dashboardTab = document.getElementById('reportDashboard');
       if (dashboardTab && !dashboardTab.classList.contains('hidden')) {
         loadDashboard();
@@ -2030,9 +2095,14 @@ let allPurchases = [];
       }
     }
 
-let selectedVoidPurchase = null;
+    let selectedVoidPurchase = null;
 
     function openVoidPaymentModal(id) {
+      if (currentRole !== 'SuperAdmin') {
+        alert('⛔ Acceso denegado: Solo un usuario SuperAdmin puede anular pagos o eliminar registros.');
+        return;
+      }
+
       const compra = allPurchases.find(p => p.id === id);
       if (!compra) return;
       selectedVoidPurchase = compra;
@@ -2056,6 +2126,10 @@ let selectedVoidPurchase = null;
     }
 
     async function executeVoidPayment() {
+      if (currentRole !== 'SuperAdmin') {
+        alert('⛔ Acción no autorizada: Requiere permisos de SuperAdmin.');
+        return;
+      }
       if (!selectedVoidPurchase) return;
 
       const actionType = document.getElementById('voidActionType').value;
@@ -2079,8 +2153,7 @@ let selectedVoidPurchase = null;
         const resumenOriginal = `Cliente: ${selectedVoidPurchase.clientName} | Café: ${selectedVoidPurchase.coffeeType} (${selectedVoidPurchase.quantityDisplay}) | Monto: Q${(selectedVoidPurchase.total || 0).toFixed(2)} | Método: ${selectedVoidPurchase.paymentMethod || 'Efectivo'} | Fecha Pago: ${selectedVoidPurchase.paymentDate}`;
 
         if (actionType === 'revert') {
-          // 1. Regresar la compra a PENDIENTE y limpiar los valores de cobro
-          await docRef.update({
+          const revertedFields = {
             paid: false,
             pricePerQuintal: 0,
             benefitPrice: 0,
@@ -2088,7 +2161,19 @@ let selectedVoidPurchase = null;
             profit: 0,
             paymentDate: '',
             comment: `[PAGO ANULADO: ${reason}]`
-          });
+          };
+
+          await docRef.update(revertedFields);
+
+          // Actualización directa en memoria sin re-leer toda la BD
+          const idx = allPurchases.findIndex(x => x.id === selectedVoidPurchase.id);
+          if (idx !== -1) {
+            allPurchases[idx] = formatPurchaseRecord(selectedVoidPurchase.id, {
+              ...allPurchases[idx],
+              ...revertedFields
+            });
+          }
+          refreshUIFromMemory();
 
           registrarAuditoria(
             'Anulación de pago (Revertido a Pendiente)',
@@ -2098,8 +2183,11 @@ let selectedVoidPurchase = null;
 
           alert('✅ Pago anulado correctamente. El recibo volvió a estado Pendiente y se registró en bitácora.');
         } else if (actionType === 'delete') {
-          // 2. Eliminar por completo el documento de Firebase
           await docRef.delete();
+
+          // Eliminación directa en memoria sin re-leer toda la BD
+          allPurchases = allPurchases.filter(x => x.id !== selectedVoidPurchase.id);
+          refreshUIFromMemory();
 
           registrarAuditoria(
             'Eliminación de registro/pago duplicado',
@@ -2111,7 +2199,6 @@ let selectedVoidPurchase = null;
         }
 
         closeVoidPaymentModal();
-        loadData();
       } catch (error) {
         console.error('Error al anular/eliminar pago:', error);
         alert('❌ Error al procesar la corrección en Firebase.');
@@ -2190,7 +2277,6 @@ let selectedVoidPurchase = null;
       const endInput = document.getElementById('rangeEndDate');
       const today = getServerDate();
 
-      // Si están vacíos, inicializa con el primer día del mes actual hasta hoy
       if (startInput && !startInput.value) {
         startInput.value = today.slice(0, 8) + '01';
       }
